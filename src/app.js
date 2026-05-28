@@ -72,7 +72,7 @@ app.get('/api/contacts', (req, res) => {
 app.get('/api/contacts/:id', (req, res) => {
   const contact = contacts.find(c => c.id === parseInt(req.params.id));
   if (!contact) {
-    return res.status(404).json({ error: 'Contacto no encontrado' });
+    return res.status(404).json({ status: 404, error: 'Contacto no encontrado' });
   }
   res.status(200).json(contact);
 });
@@ -83,14 +83,14 @@ app.post('/api/contacts', (req, res) => {
 
   const validation = validateContact({ name, email });
   if (!validation.valid) {
-    return res.status(400).json({ error: validation.error });
+    return res.status(400).json({ status: 400, error: validation.error });
   }
 
   const duplicate = contacts.find(
     c => c.email.toLowerCase() === email.toLowerCase()
   );
   if (duplicate) {
-    return res.status(409).json({ error: 'Ya existe un contacto con ese email.' });
+    return res.status(409).json({ status: 409, error: 'Ya existe un contacto con ese email.' });
   }
 
   const newContact = {
@@ -106,11 +106,11 @@ app.post('/api/contacts', (req, res) => {
   res.status(201).json(newContact);
 });
 
-// PUT /api/contacts/:id — Actualización parcial adaptada a la Mejora 1
+// PUT /api/contacts/:id — Actualización parcial con control de duplicados y status
 app.put('/api/contacts/:id', (req, res) => {
   const contact = contacts.find(c => c.id === parseInt(req.params.id));
   if (!contact) {
-    return res.status(404).json({ error: 'Contacto no encontrado' });
+    return res.status(404).json({ status: 404, error: 'Contacto no encontrado' });
   }
 
   const { name, email, phone, favorite } = req.body;
@@ -120,7 +120,17 @@ app.put('/api/contacts/:id', (req, res) => {
 
   const validation = validateContact({ name: nameToValidate, email: emailToValidate });
   if (!validation.valid) {
-    return res.status(400).json({ error: validation.error });
+    return res.status(400).json({ status: 400, error: validation.error });
+  }
+
+  // Deduplicación en edición (Bloque E): que no use el correo de OTRO contacto diferente
+  if (email !== undefined) {
+    const duplicate = contacts.find(
+      c => c.email.toLowerCase() === email.toLowerCase() && c.id !== contact.id
+    );
+    if (duplicate) {
+      return res.status(409).json({ status: 409, error: 'Ya existe un contacto con ese email.' });
+    }
   }
 
   if (name !== undefined) contact.name = name.trim();
@@ -135,7 +145,7 @@ app.put('/api/contacts/:id', (req, res) => {
 app.patch('/api/contacts/:id/favorite', (req, res) => {
   const contact = contacts.find(c => c.id === parseInt(req.params.id));
   if (!contact) {
-    return res.status(404).json({ error: 'Contacto no encontrado.' });
+    return res.status(404).json({ status: 404, error: 'Contacto no encontrado.' });
   }
   
   contact.favorite = !contact.favorite;
@@ -146,7 +156,7 @@ app.patch('/api/contacts/:id/favorite', (req, res) => {
 app.delete('/api/contacts/:id', (req, res) => {
   const index = contacts.findIndex(c => c.id === parseInt(req.params.id));
   if (index === -1) {
-    return res.status(404).json({ error: 'Contacto no encontrado' });
+    return res.status(404).json({ status: 404, error: 'Contacto no encontrado' });
   }
 
   contacts.splice(index, 1);
@@ -155,14 +165,13 @@ app.delete('/api/contacts/:id', (req, res) => {
 
 // 🔷 --- MIDDLEWARES DE ERROR CENTRALIZADOS (MEJORA 5) ---
 
-// 1. Ruta no encontrada (404 genérico para cualquier URL que no coincida con las de arriba)
+// 1. Ruta no encontrada (404 genérico)
 app.use((req, res) => {
   res.status(404).json({ status: 404, error: 'Ruta no encontrada.' });
 });
 
 // 2. Manejador de errores inesperados (500)
 app.use((err, req, res, next) => {
-  // Evitamos llenar la consola de logs innecesarios durante la ejecución de los tests
   if (process.env.NODE_ENV !== 'test') {
     console.error(err.stack);
   }
