@@ -1,4 +1,3 @@
-
 const express = require('express');
 const app = express();
 
@@ -8,23 +7,65 @@ app.use(express.json());
 let contacts = [];
 let nextId = 1;
 
+// --- SECCIÓN DE VALIDACIONES (MEJORA 1) ---
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function validateContact({ name, email }) {
+  if (!name || name.trim() === '') {
+    return { valid: false, error: 'El campo name es requerido.' };
+  }
+  if (!email || !EMAIL_REGEX.test(email)) {
+    return { valid: false, error: 'El formato del email es inválido.' };
+  }
+  return { valid: true };
+}
+
 // Función para reiniciar el estado (crucial para los tests)
 const resetContacts = () => {
   contacts = [
-    { id: 1, name: "John Doe", email: "john@example.com", phone: "123456" },
-    { id: 2, name: "Jane Doe", email: "jane@example.com" }
+    { 
+      id: 1, 
+      name: "John Doe", 
+      email: "john@example.com", 
+      phone: "123456",
+      favorite: true,
+      createdAt: new Date().toISOString()
+    },
+    { 
+      id: 2, 
+      name: "Jane Doe", 
+      email: "jane@example.com",
+      phone: null,
+      favorite: false,
+      createdAt: new Date().toISOString()
+    }
   ];
-  nextId = 3; // El próximo ID será el 3
+  nextId = 3;
 };
 
-// Inicializamos los datos por defecto
+// Inicializamos datos por defecto
 resetContacts();
 
 // --- RUTAS ---
 
-// GET /api/contacts
+// GET /api/contacts — MEJORA 3 (Búsqueda y filtrado con query params)
 app.get('/api/contacts', (req, res) => {
-  res.status(200).json(contacts);
+  const { search, favorite } = req.query;
+  let result = [...contacts];
+
+  if (search && search.trim() !== '') {
+    const q = search.trim().toLowerCase();
+    result = result.filter(
+      c => c.name.toLowerCase().includes(q) ||
+           c.email.toLowerCase().includes(q)
+    );
+  }
+
+  if (favorite === 'true') {
+    result = result.filter(c => c.favorite === true);
+  }
+
+  res.status(200).json(result);
 });
 
 // GET /api/contacts/:id
@@ -36,47 +77,68 @@ app.get('/api/contacts/:id', (req, res) => {
   res.status(200).json(contact);
 });
 
-// POST /api/contacts
+// POST /api/contacts — MEJORA 1 y MEJORA 2 (Validación por Regex y Email Duplicado 409)
 app.post('/api/contacts', (req, res) => {
   const { name, email, phone } = req.body;
 
-  if (!name || !email) {
-    return res.status(400).json({ error: 'Name y email son requeridos' });
+  const validation = validateContact({ name, email });
+  if (!validation.valid) {
+    return res.status(400).json({ error: validation.error });
   }
 
-  if (!email.includes('@')) {
-    return res.status(400).json({ error: 'El email debe contener @' });
+  const duplicate = contacts.find(
+    c => c.email.toLowerCase() === email.toLowerCase()
+  );
+  if (duplicate) {
+    return res.status(409).json({ error: 'Ya existe un contacto con ese email.' });
   }
 
   const newContact = {
     id: nextId++,
-    name,
-    email,
-    ...(phone && { phone }) // Solo agrega phone si existe
+    name: name.trim(),
+    email: email.toLowerCase(),
+    phone: phone?.trim() || null,
+    favorite: false,
+    createdAt: new Date().toISOString(),
   };
 
   contacts.push(newContact);
   res.status(201).json(newContact);
 });
 
-// PUT /api/contacts/:id
+// PUT /api/contacts/:id — Actualización parcial adaptada a la Mejora 1
 app.put('/api/contacts/:id', (req, res) => {
   const contact = contacts.find(c => c.id === parseInt(req.params.id));
   if (!contact) {
     return res.status(404).json({ error: 'Contacto no encontrado' });
   }
 
-  const { name, email, phone } = req.body;
+  const { name, email, phone, favorite } = req.body;
 
-  if (name) contact.name = name;
-  if (email) {
-    if (!email.includes('@')) {
-      return res.status(400).json({ error: 'El email debe contener @' });
-    }
-    contact.email = email;
+  const nameToValidate = name !== undefined ? name : contact.name;
+  const emailToValidate = email !== undefined ? email : contact.email;
+
+  const validation = validateContact({ name: nameToValidate, email: emailToValidate });
+  if (!validation.valid) {
+    return res.status(400).json({ error: validation.error });
   }
-  if (phone !== undefined) contact.phone = phone;
 
+  if (name !== undefined) contact.name = name.trim();
+  if (email !== undefined) contact.email = email.toLowerCase();
+  if (phone !== undefined) contact.phone = phone?.trim() || null;
+  if (favorite !== undefined) contact.favorite = !!favorite;
+
+  res.status(200).json(contact);
+});
+
+// PATCH /api/contacts/:id/favorite — MEJORA 4 (Toggle semántico de favorito)
+app.patch('/api/contacts/:id/favorite', (req, res) => {
+  const contact = contacts.find(c => c.id === parseInt(req.params.id));
+  if (!contact) {
+    return res.status(404).json({ error: 'Contacto no encontrado.' });
+  }
+  
+  contact.favorite = !contact.favorite;
   res.status(200).json(contact);
 });
 
@@ -91,5 +153,20 @@ app.delete('/api/contacts/:id', (req, res) => {
   res.status(200).json({ message: 'Contacto eliminado correctamente' });
 });
 
-// Exportamos la app y la función de reset de forma independiente
+// 🔷 --- MIDDLEWARES DE ERROR CENTRALIZADOS (MEJORA 5) ---
+
+// 1. Ruta no encontrada (404 genérico para cualquier URL que no coincida con las de arriba)
+app.use((req, res) => {
+  res.status(404).json({ status: 404, error: 'Ruta no encontrada.' });
+});
+
+// 2. Manejador de errores inesperados (500)
+app.use((err, req, res, next) => {
+  // Evitamos llenar la consola de logs innecesarios durante la ejecución de los tests
+  if (process.env.NODE_ENV !== 'test') {
+    console.error(err.stack);
+  }
+  res.status(500).json({ status: 500, error: 'Error interno del servidor.' });
+});
+
 module.exports = { app, resetContacts };
